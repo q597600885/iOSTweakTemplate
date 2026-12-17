@@ -1,0 +1,6 @@
+{
+  "name": "BaiduMapSplashFree",
+  "bundle": "com.baidu.map",
+  "version": "1.0.0",
+  "description": "百度地图开屏广告屏蔽"
+}
