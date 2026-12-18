@@ -1,43 +1,60 @@
 #import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
-#import "Includes/Debug.h"
-#define LOG_TAG @"BaiduMapSplashFree"
 
-static void WriteStartupLog(NSString *event) {
+static NSMutableString *pending;
+static BOOL logReady;
+
+static NSString *LogPath(void) {
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+    return [dir stringByAppendingPathComponent:@"BaiduMapSplashFree_Debug.log"];
+}
+
+static void LogEvent(NSString *event) {
     @try {
-        TweakLog(LOG_TAG, @"[log-v4] %@; bundle=%@; log=%@", event,
-                 [[NSBundle mainBundle] bundleIdentifier], GetTweakLogPath(LOG_TAG));
+        @synchronized ([NSProcessInfo class]) {
+            NSString *line = [NSString stringWithFormat:@"[%@] [daily-v6] %@\n", [NSDate date], event];
+            if (!pending) pending = [NSMutableString new];
+            [pending appendString:line];
+            if (!logReady) return;
+            NSString *path = LogPath();
+            NSFileHandle *handle = [NSFileHandle fileHandleForWritingAtPath:path];
+            if (!handle) {
+                NSError *error = nil;
+                if ([pending writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:&error])
+                    [pending setString:@""];
+                else NSLog(@"[BaiduMapSplashFree] %@", error);
+            } else {
+                @try {
+                    [handle seekToEndOfFile];
+                    [handle writeData:[pending dataUsingEncoding:NSUTF8StringEncoding]];
+                    [pending setString:@""];
+                } @finally {
+                    [handle closeFile];
+                }
+            }
+        }
     } @catch (NSException *exception) {
-        NSLog(@"[BaiduMapSplashFree] Log error: %@", exception);
+        NSLog(@"[BaiduMapSplashFree] %@", exception);
     }
 }
 
 %hook BMSplashServices
 - (BOOL)shouldSplashShow {
-    WriteStartupLog(@"shouldSplashShow -> NO");
+    LogEvent(@"shouldSplashShow -> NO; splash blocked");
     return NO;
 }
 %end
 
 %ctor {
     @autoreleasepool {
-        // Logging is unconditional so bundle checks cannot suppress diagnostics.
-        @try {
-            ResetDebugLog(LOG_TAG);
-            WriteStartupLog(@"constructor loaded");
-        } @catch (NSException *exception) {
-            NSLog(@"[BaiduMapSplashFree] Reset error: %@", exception);
-        }
+        LogEvent(@"plugin loaded");
         %init;
-        WriteStartupLog(@"hook initialization completed");
-        [[NSNotificationCenter defaultCenter]
-            addObserverForName:@"UIApplicationDidFinishLaunchingNotification"
-            object:nil queue:[NSOperationQueue mainQueue]
-            usingBlock:^(NSNotification *note) {
-                WriteStartupLog(@"application launch completed");
-            }];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-            WriteStartupLog(@"main queue startup check");
+        LogEvent(@"hook initialization completed");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+            @synchronized ([NSProcessInfo class]) {
+                logReady = YES;
+                LogEvent([NSString stringWithFormat:@"startup log flush; bundle=%@; path=%@", NSBundle.mainBundle.bundleIdentifier, LogPath()]);
+            }
         });
     }
 }
